@@ -17,10 +17,12 @@ import { AREAS, PUBS, pubById } from '@/lib/pubs';
 import { useIsKnown, useLocation } from '@/state/location';
 import { useTracker } from '@/state/tracker';
 
-const STYLES = {
-  light: 'https://tiles.openfreemap.org/styles/liberty',
-  dark: 'https://tiles.openfreemap.org/styles/dark',
-};
+/** The Cardiff map ships with the app (scripts/build-offline-map.mjs), so no tile server is needed. */
+async function loadStyle(scheme: 'light' | 'dark') {
+  const root = new URL(`${BASE_URL}/`, location.href).href.replace(/\/$/, '');
+  const text = await fetch(`${root}/map/style-${scheme}.json`).then((r) => r.text());
+  return { root, style: JSON.parse(text.replaceAll('{{ORIGIN}}', root)) };
+}
 const CARDIFF = { center: [-3.18, 51.49] as [number, number], zoom: 12 };
 const FONT = ['Noto Sans Bold'];
 
@@ -74,19 +76,19 @@ export function PubMap() {
   useEffect(() => {
     let cancelled = false;
     let map: MlMap | null = null;
-    import('maplibre-gl').then((mod) => {
+    Promise.all([import('maplibre-gl'), loadStyle(scheme)]).then(([mod, { root, style }]) => {
       const maplibregl = ((mod as { default?: typeof mod }).default ?? mod) as typeof mod;
       if (cancelled || !container.current) return;
       maplibregl.setWorkerUrl(new URL(`${BASE_URL}/maplibre-gl-worker.mjs`, location.href).href);
       const created = new maplibregl.Map({
         container: container.current,
-        style: STYLES[scheme],
+        style,
         center: CARDIFF.center,
         zoom: CARDIFF.zoom,
-        minZoom: 9,
+        minZoom: 10,
         maxBounds: [
-          [-3.6, 51.3],
-          [-2.8, 51.7],
+          [-3.48, 51.32],
+          [-2.93, 51.63],
         ],
         attributionControl: { compact: true },
         cooperativeGestures: false,
@@ -113,6 +115,21 @@ export function PubMap() {
           clusterRadius: 44,
           clusterMaxZoom: 14,
           clusterProperties: { visited: ['+', ['get', 'visited']] },
+        });
+        // Fade the map gradually from the Cardiff boundary outwards; outlines stay visible.
+        m.addSource('fade', { type: 'geojson', data: `${root}/map/fade.geojson` });
+        m.addSource('cardiff', { type: 'geojson', data: `${root}/map/cardiff.geojson` });
+        m.addLayer({
+          id: 'fade',
+          type: 'fill',
+          source: 'fade',
+          paint: { 'fill-color': theme.background, 'fill-opacity': 0.18, 'fill-antialias': false },
+        });
+        m.addLayer({
+          id: 'cardiff-edge',
+          type: 'line',
+          source: 'cardiff',
+          paint: { 'line-color': theme.brand, 'line-width': 2, 'line-opacity': 0.55, 'line-dasharray': [3, 2] },
         });
         m.addSource('secrets', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
 
