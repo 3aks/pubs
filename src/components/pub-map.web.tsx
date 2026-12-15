@@ -27,14 +27,8 @@ async function loadStyle(scheme: 'light' | 'dark') {
   const text = await fetch(`${root}/map/style-${scheme}.json?v=${mapVersion.v}`).then((r) => r.text());
   return { root, style: JSON.parse(text.replaceAll('{{ORIGIN}}', root)) };
 }
-/** The dark base style has no 3D buildings or green: give it depth and parks. */
+/** The dark base style has no 3D buildings: add them, keeping its own colours. */
 function livenDark(m: MlMap) {
-  const set = (layer: string, prop: string, value: unknown) => {
-    if (m.getLayer(layer)) m.setPaintProperty(layer, prop as never, value as never);
-  };
-  set('background', 'background-color', '#1b1a18');
-  set('landuse_park', 'fill-color', '#1d3a24');
-  set('landcover_wood', 'fill-color', '#1f4228');
   if (!m.getLayer('building-3d')) {
     m.addLayer({
       id: 'building-3d',
