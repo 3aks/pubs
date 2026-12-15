@@ -1,0 +1,19 @@
+{
+  "name": "Cardiff Pubs",
+  "short_name": "Pubs",
+  "description": "Tick off every proper pub in Cardiff, area by area.",
+  "id": "/pubs/",
+  "start_url": "/pubs/",
+  "scope": "/pubs/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FBF7F1",
+  "theme_color": "#FBF7F1",
+  "lang": "en-GB",
+  "categories": ["lifestyle", "travel"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

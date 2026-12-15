@@ -9,7 +9,13 @@
       "@/assets/*": [
         "./assets/*"
       ]
-    }
+    },
+    "types": [
+      "jest",
+      "geojson",
+      "node",
+      "react"
+    ]
   },
   "include": [
     "**/*.ts",
