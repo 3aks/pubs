@@ -83,3 +83,52 @@ function drawGlass(g: CanvasRenderingContext2D, fill: string, paper: string) {
     g.fill();
   }
 }
+
+/**
+ * A chain pub's marker: its logo on a white signboard on a post, like the sign outside.
+ * Drawn at 3x so the lettering stays sharp; the post takes the pin colour (green once visited).
+ */
+export function pubSignIcon(fill: string, logo: HTMLImageElement, visited: boolean): ImageData {
+  const k = 3;
+  const w = 96 * k;
+  const h = 46 * k;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d')!;
+  g.scale(k, k);
+
+  // Post and board frame in the pin colour.
+  g.fillStyle = fill;
+  g.fillRect(46, 26, 4, 20);
+  g.beginPath();
+  g.roundRect(2, 2, 92, 28, 6);
+  g.fill();
+  // White board with the logo fitted inside.
+  g.fillStyle = '#ffffff';
+  g.beginPath();
+  g.roundRect(5, 5, 86, 22, 4);
+  g.fill();
+  const scale = Math.min(78 / logo.naturalWidth, 16 / logo.naturalHeight);
+  const lw = logo.naturalWidth * scale;
+  const lh = logo.naturalHeight * scale;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(logo, 48 - lw / 2, 16 - lh / 2, lw, lh);
+
+  if (visited) {
+    g.beginPath();
+    g.arc(86, 8, 7, 0, Math.PI * 2);
+    g.fillStyle = fill;
+    g.fill();
+    g.strokeStyle = '#ffffff';
+    g.lineWidth = 2;
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    g.beginPath();
+    g.moveTo(83, 8);
+    g.lineTo(85.5, 10.5);
+    g.lineTo(89.5, 5.5);
+    g.stroke();
+  }
+  return g.getImageData(0, 0, w, h);
+}

@@ -27,6 +27,7 @@ export default function Root({ children }: PropsWithChildren) {
         <link rel="manifest" href={`${BASE}/manifest.webmanifest`} />
         <link rel="apple-touch-icon" href={`${BASE}/icon-192.png`} />
         <ScrollViewStyleReset />
+        <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
         <style dangerouslySetInnerHTML={{ __html: bodyColors }} />
         {headNodes}
       </head>
@@ -40,5 +41,9 @@ export default function Root({ children }: PropsWithChildren) {
 
 const bodyColors = `
 body { background-color: #FBF7F1; }
-@media (prefers-color-scheme: dark) { body { background-color: #141210; } }
+@media (prefers-color-scheme: dark) { html:not([data-theme='light']) body { background-color: #141210; } }
+html[data-theme='dark'] body { background-color: #141210; }
 `;
+
+// Applies a saved Light/Dark choice before the first paint, so there is no flash.
+const themeBoot = `try{var t=localStorage.getItem('cardiff-pubs-theme');if(t){document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t;}}catch(e){}`;

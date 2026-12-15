@@ -13,8 +13,9 @@ import { Colors, Radius, Spacing, TabBarHeight } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { coarsePosition, distanceMetres, formatDistance } from '@/lib/geo';
 import { areaProgress, cityProgress, countedPubs, fraction } from '@/lib/progress';
-import { pubIcon } from '@/lib/pub-icon';
+import { pubIcon, pubSignIcon } from '@/lib/pub-icon';
 import brandData from '@/data/brands.json';
+import mapVersion from '@/data/map-version.json';
 import { AREAS, PUBS, pubById } from '@/lib/pubs';
 import { useIsKnown, useLocation } from '@/state/location';
 import { useTracker } from '@/state/tracker';
@@ -22,9 +23,55 @@ import { useTracker } from '@/state/tracker';
 /** The Cardiff map ships with the app (scripts/build-offline-map.mjs), so no tile server is needed. */
 async function loadStyle(scheme: 'light' | 'dark') {
   const root = new URL(`${BASE_URL}/`, location.href).href.replace(/\/$/, '');
-  const text = await fetch(`${root}/map/style-${scheme}.json`).then((r) => r.text());
+  // The version query makes browsers fetch a fresh copy whenever the map is rebuilt.
+  const text = await fetch(`${root}/map/style-${scheme}.json?v=${mapVersion.v}`).then((r) => r.text());
   return { root, style: JSON.parse(text.replaceAll('{{ORIGIN}}', root)) };
 }
+/** The dark base style is grey only and has no 3D buildings: give it colour and depth too. */
+function livenDark(m: MlMap) {
+  const set = (layer: string, prop: string, value: unknown) => {
+    if (m.getLayer(layer)) m.setPaintProperty(layer, prop as never, value as never);
+  };
+  set('background', 'background-color', '#1b1a18');
+  set('water', 'fill-color', '#1c4a72');
+  set('waterway', 'line-color', '#2a66a0');
+  set('waterway', 'line-width', ['interpolate', ['exponential', 1.3], ['zoom'], 10, 1.2, 18, 12]);
+  set('landuse_park', 'fill-color', '#1d3a24');
+  set('landcover_wood', 'fill-color', '#1f4228');
+  if (!m.getLayer('building-3d')) {
+    m.addLayer({
+      id: 'building-3d',
+      type: 'fill-extrusion',
+      source: 'openmaptiles',
+      'source-layer': 'building',
+      minzoom: 14,
+      filter: ['!', ['has', 'hide_3d']],
+      paint: {
+        'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+        'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6],
+        'fill-extrusion-color': [
+          'interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 6],
+          0, '#2a2826', 15, '#35322e', 40, '#48433c', 80, '#5c554b',
+        ],
+        'fill-extrusion-vertical-gradient': true,
+        'fill-extrusion-opacity': 0.92,
+      },
+    }, m.getLayer('highway_name_other') ? 'highway_name_other' : undefined);
+  }
+  hideBasePubs(m);
+}
+
+/** Our own pins show the pubs; drop the base map's pub and bar icons so nothing doubles up. */
+function hideBasePubs(m: MlMap) {
+  for (const layer of m.getStyle().layers) {
+    if ('source-layer' in layer && layer['source-layer'] === 'poi') {
+      const notPub = ['!', ['in', ['get', 'class'], ['literal', ['beer', 'bar']]]];
+      const f = m.getFilter(layer.id);
+      m.setFilter(layer.id, (f ? ['all', f, notPub] : notPub) as never);
+    }
+  }
+}
+
 /** Richer colours for the light map: bluer water, greener parks and grass, warm 3D buildings. */
 function livenUp(m: MlMap) {
   const set = (layer: string, prop: string, value: unknown) => {
@@ -49,14 +96,7 @@ function livenUp(m: MlMap) {
   ]);
   set('building-3d', 'fill-extrusion-vertical-gradient', true);
   set('building-3d', 'fill-extrusion-opacity', 0.9);
-  // Our own pins show the pubs; drop the base map's pub and bar icons so nothing doubles up.
-  for (const layer of m.getStyle().layers) {
-    if ('source-layer' in layer && layer['source-layer'] === 'poi') {
-      const notPub = ['!', ['in', ['get', 'class'], ['literal', ['beer', 'bar']]]];
-      const f = m.getFilter(layer.id);
-      m.setFilter(layer.id, (f ? ['all', f, notPub] : notPub) as never);
-    }
-  }
+  hideBasePubs(m);
 }
 
 const CARDIFF = { center: [-3.19, 51.505] as [number, number], zoom: 11 };
@@ -74,6 +114,7 @@ export function PubMap() {
   const [ready, setReady] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const areaShapes = useRef<GeoJSON.FeatureCollection | null>(null);
+  const pubShapes = useRef<GeoJSON.FeatureCollection | null>(null);
 
   const pubs = useMemo(() => countedPubs(PUBS, settings.studentMode), [settings.studentMode]);
   const rows = useMemo(
@@ -131,9 +172,10 @@ export function PubMap() {
         zoom: CARDIFF.zoom,
         minZoom: 10,
         maxPitch: 65,
+        // Same box as the bundled tiles, so the edge of the map never comes into view.
         maxBounds: [
-          [-3.48, 51.32],
-          [-2.93, 51.63],
+          [-3.4, 51.35],
+          [-3.01, 51.6],
         ],
         attributionControl: { compact: true },
         cooperativeGestures: false,
@@ -196,6 +238,7 @@ export function PubMap() {
       created.on('load', async () => {
         const m = created;
         if (scheme === 'light') livenUp(m);
+        else livenDark(m);
         const ratio = 2;
         m.addImage('pub', pubIcon(theme.brand, theme.background, false), { pixelRatio: ratio });
         m.addImage('pub-visited', pubIcon(theme.visited, theme.background, true), { pixelRatio: ratio });
@@ -210,21 +253,21 @@ export function PubMap() {
             } catch {
               return;
             }
-            m.addImage(`brand-${q}`, pubIcon(theme.brand, theme.background, false, img), { pixelRatio: ratio });
-            m.addImage(`brand-${q}-visited`, pubIcon(theme.visited, theme.background, true, img), { pixelRatio: ratio });
+            m.addImage(`brand-${q}`, pubSignIcon(theme.brand, img, false), { pixelRatio: 3 });
+            m.addImage(`brand-${q}-visited`, pubSignIcon(theme.visited, img, true), { pixelRatio: 3 });
           }),
         );
 
         // Fade the map gradually from the Cardiff boundary outwards; outlines stay visible.
         // Paint the offshore island in the council area (Flat Holm) over as sea.
-        m.addSource('islands', { type: 'geojson', data: `${root}/map/islands.geojson` });
+        m.addSource('islands', { type: 'geojson', data: `${root}/map/islands.geojson?v=${mapVersion.v}` });
         m.addLayer({
           id: 'islands',
           type: 'fill',
           source: 'islands',
           paint: { 'fill-color': (m.getPaintProperty('water', 'fill-color') as string) ?? theme.background },
         });
-        m.addSource('fade', { type: 'geojson', data: `${root}/map/fade.geojson` });
+        m.addSource('fade', { type: 'geojson', data: `${root}/map/fade.geojson?v=${mapVersion.v}` });
         m.addLayer({
           id: 'fade',
           type: 'fill',
@@ -233,7 +276,7 @@ export function PubMap() {
         });
 
         // The 29 areas: tinted by progress, with clear borders and a "Roath 2/9" label.
-        areaShapes.current = await fetch(`${root}/map/areas.geojson`).then((r) => r.json());
+        areaShapes.current = await fetch(`${root}/map/areas.geojson?v=${mapVersion.v}`).then((r) => r.json());
         m.addSource('areas', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
         m.addSource('area-labels', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
         m.addLayer({
@@ -260,6 +303,28 @@ export function PubMap() {
             'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.6, 14, 1.2],
             'line-opacity': 0.35,
             'line-dasharray': [4, 3],
+          },
+        });
+        // Each pub's own building, raised in 3D in its chain's colour (green once visited).
+        pubShapes.current = await fetch(`${root}/map/pub-buildings.geojson?v=${mapVersion.v}`).then((r) => r.json());
+        m.addSource('pub-buildings', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        m.addLayer({
+          id: 'pub-buildings',
+          type: 'fill-extrusion',
+          source: 'pub-buildings',
+          minzoom: 14,
+          paint: {
+            'fill-extrusion-color': [
+              'case',
+              ['==', ['get', 'visited'], 1],
+              theme.visited,
+              ['!=', ['get', 'color'], ''],
+              ['get', 'color'],
+              theme.brand,
+            ],
+            'fill-extrusion-height': ['+', ['get', 'height'], 0.6],
+            'fill-extrusion-vertical-gradient': true,
+            'fill-extrusion-opacity': 0.95,
           },
         });
         m.addSource('pubs', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
@@ -386,6 +451,15 @@ export function PubMap() {
     if (!ready || !m) return;
     (m.getSource('pubs') as GeoJSONSource | undefined)?.setData(data.known);
     (m.getSource('secrets') as GeoJSONSource | undefined)?.setData(data.secrets);
+    if (pubShapes.current) {
+      const shown = new Map(data.known.features.map((f) => [f.properties!.id, f.properties!.visited]));
+      (m.getSource('pub-buildings') as GeoJSONSource | undefined)?.setData({
+        type: 'FeatureCollection',
+        features: pubShapes.current.features
+          .filter((f) => shown.has(f.properties!.id))
+          .map((f) => ({ ...f, properties: { ...f.properties, visited: shown.get(f.properties!.id) } })),
+      });
+    }
     const shapes = areaShapes.current;
     if (shapes) {
       const byArea = new Map(rows.map((r) => [r.area, r]));

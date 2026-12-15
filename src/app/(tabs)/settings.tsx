@@ -9,6 +9,9 @@ import { Section } from '@/components/section';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { useThemePref } from '@/hooks/use-color-scheme';
+import { setThemePref } from '@/lib/theme-pref';
+import { Chip } from '@/components/chip';
 import { makeBackup, readBackup } from '@/lib/backup';
 import { pickBackupFile, saveBackupFile } from '@/lib/backup-file';
 import { canPromptInstall, isIOS, isStandalone, onInstallAvailable, promptInstall } from '@/lib/install';
@@ -30,6 +33,7 @@ export function generateMetadata(): Metadata {
 
 export default function SettingsScreen() {
   const theme = useTheme();
+  const themePref = useThemePref();
   const { ticks, settings, setStudentMode, restore, lastBackup, markBackedUp } = useTracker();
   const [status, setStatus] = useState<string | null>(null);
   // Server render assumes "installed" so the install box never flashes on first paint.
@@ -83,6 +87,17 @@ export default function SettingsScreen() {
           )}
         </Section>
       ) : null}
+
+      <Section title="Appearance">
+        <View role="group" aria-label="Theme" style={styles.chips}>
+          {THEMES.map(([value, label]) => (
+            <Chip key={value} label={label} selected={themePref === value} onPress={() => setThemePref(value)} />
+          ))}
+        </View>
+        <ThemedText type="small" themeColor="textSecondary">
+          System follows your phone&apos;s setting. The map switches with it.
+        </ThemedText>
+      </Section>
 
       <Section title="Counting">
         <View style={styles.row}>
@@ -151,6 +166,13 @@ export default function SettingsScreen() {
   );
 }
 
+const THEMES = [
+  ['system', 'System'],
+  ['light', 'Light'],
+  ['dark', 'Dark'],
+] as const;
+
 const styles = StyleSheet.create({
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
   row: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
 });
