@@ -137,7 +137,9 @@ export default function SettingsScreen() {
           Pub data © OpenStreetMap contributors, available under the Open Database Licence. Map
           tiles from OpenFreeMap. Licensed premises data from the Food Standards Agency under the
           Open Government Licence. Each place is checked against our pub rules: anyone can walk in,
-          you order at the bar, and beer on tap is the main event.
+          you order at the bar, and beer on tap is the main event. Chain logos come from Wikimedia
+          Commons, only where the file is public domain or freely licensed; they belong to their
+          owners and do not mean the app is endorsed by them.
         </ThemedText>
         <ExternalLink href="https://www.openstreetmap.org/copyright">
           <ThemedText type="small" style={{ color: theme.brand }}>

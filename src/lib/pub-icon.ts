@@ -1,8 +1,14 @@
 /**
  * Draws the map's pub marker: a pin with a pint glass, at 2x for sharp screens.
  * Visited pubs get a tick badge so the state never relies on colour alone.
+ * With a brand logo, the logo sits on a white disc inside the pin instead of the glass.
  */
-export function pubIcon(fill: string, paper: string, visited: boolean): ImageData {
+export function pubIcon(
+  fill: string,
+  paper: string,
+  visited: boolean,
+  logo?: HTMLImageElement,
+): ImageData {
   const w = 64;
   const h = 76;
   const c = document.createElement('canvas');
@@ -21,6 +27,42 @@ export function pubIcon(fill: string, paper: string, visited: boolean): ImageDat
   g.strokeStyle = paper;
   g.stroke();
 
+  if (logo) drawLogo(g, logo);
+  else drawGlass(g, fill, paper);
+
+  if (visited) {
+    g.beginPath();
+    g.arc(50, 46, 11, 0, Math.PI * 2);
+    g.fillStyle = paper;
+    g.fill();
+    g.strokeStyle = fill;
+    g.lineWidth = 3.5;
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    g.beginPath();
+    g.moveTo(45, 46);
+    g.lineTo(49, 50);
+    g.lineTo(56, 42);
+    g.stroke();
+  }
+  return g.getImageData(0, 0, w, h);
+}
+
+function drawLogo(g: CanvasRenderingContext2D, logo: HTMLImageElement) {
+  g.save();
+  g.beginPath();
+  g.arc(32, 30, 21, 0, Math.PI * 2);
+  g.fillStyle = '#ffffff';
+  g.fill();
+  g.clip();
+  const scale = Math.min(36 / logo.naturalWidth, 36 / logo.naturalHeight);
+  const lw = logo.naturalWidth * scale;
+  const lh = logo.naturalHeight * scale;
+  g.drawImage(logo, 32 - lw / 2, 30 - lh / 2, lw, lh);
+  g.restore();
+}
+
+function drawGlass(g: CanvasRenderingContext2D, fill: string, paper: string) {
   // Pint glass: tapered body with a foam head.
   g.fillStyle = paper;
   g.beginPath();
@@ -40,21 +82,4 @@ export function pubIcon(fill: string, paper: string, visited: boolean): ImageDat
     g.arc(x, 18, r, 0, Math.PI * 2);
     g.fill();
   }
-
-  if (visited) {
-    g.beginPath();
-    g.arc(50, 46, 11, 0, Math.PI * 2);
-    g.fillStyle = paper;
-    g.fill();
-    g.strokeStyle = fill;
-    g.lineWidth = 3.5;
-    g.lineCap = 'round';
-    g.lineJoin = 'round';
-    g.beginPath();
-    g.moveTo(45, 46);
-    g.lineTo(49, 50);
-    g.lineTo(56, 42);
-    g.stroke();
-  }
-  return g.getImageData(0, 0, w, h);
 }

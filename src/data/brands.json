@@ -1,0 +1,20 @@
+{
+ "brands": {
+  "Q6109362": {
+   "name": "J D Wetherspoon",
+   "file": "Wetherspoon logo.svg",
+   "license": "Public domain",
+   "page": "https://commons.wikimedia.org/wiki/File:Wetherspoon_logo.svg"
+  }
+ },
+ "pubs": {
+  "osm-n731435998": "Q6109362",
+  "osm-n8508241004": "Q6109362",
+  "osm-n9005858168": "Q6109362",
+  "osm-n13038195354": "Q6109362",
+  "osm-n13038195392": "Q6109362",
+  "osm-w95037866": "Q6109362",
+  "osm-w105804094": "Q6109362",
+  "osm-w178567393": "Q6109362"
+ }
+}

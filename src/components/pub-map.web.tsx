@@ -14,6 +14,7 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { coarsePosition, distanceMetres, formatDistance } from '@/lib/geo';
 import { areaProgress, cityProgress, countedPubs, fraction } from '@/lib/progress';
 import { pubIcon } from '@/lib/pub-icon';
+import brandData from '@/data/brands.json';
 import { AREAS, PUBS, pubById } from '@/lib/pubs';
 import { useIsKnown, useLocation } from '@/state/location';
 import { useTracker } from '@/state/tracker';
@@ -90,7 +91,13 @@ export function PubMap() {
         known.push({
           type: 'Feature',
           geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
-          properties: { id: p.id, name: p.name, visited: ticked ? 1 : 0, secret: p.secret ? 1 : 0 },
+          properties: {
+            id: p.id,
+            name: p.name,
+            visited: ticked ? 1 : 0,
+            secret: p.secret ? 1 : 0,
+            brand: (brandData.pubs as Record<string, string>)[p.id] ?? '',
+          },
         });
       } else {
         const c = coarsePosition(p);
@@ -133,16 +140,48 @@ export function PubMap() {
       });
       map = created;
       mapRef.current = created;
+      let tiltedOnce = false;
       created.addControl(
         new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }),
         'top-right',
       );
-      // Tilt into 3D buildings when zoomed in on the street; flatten again when zoomed out.
-      created.on('zoomend', () => {
+      // 3D button: tilts the map so buildings stand at their real heights.
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pubs-3d-button';
+      btn.textContent = '3D';
+      btn.setAttribute('aria-label', '3D buildings');
+      const sync = () => btn.setAttribute('aria-pressed', created.getPitch() > 20 ? 'true' : 'false');
+      btn.addEventListener('click', () => {
+        if (created.getPitch() > 20) created.easeTo({ pitch: 0, bearing: 0, duration: 700 });
+        else created.easeTo({ pitch: 60, bearing: -20, zoom: Math.max(created.getZoom(), 16), duration: 900 });
+      });
+      created.addControl(
+        {
+          onAdd: () => {
+            const box = document.createElement('div');
+            box.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+            box.appendChild(btn);
+            return box;
+          },
+          onRemove: () => btn.parentElement?.remove(),
+        },
+        'top-right',
+      );
+      created.on('pitchend', sync);
+      sync();
+      // Also tilt on its own once zoomed onto the street, and flatten when zoomed back out.
+      created.on('moveend', () => {
+        if (created.isMoving()) return;
         const z = created.getZoom();
         const p = created.getPitch();
-        if (z >= 15.5 && p < 20) created.easeTo({ pitch: 55, duration: 600 });
-        else if (z < 14 && p > 0) created.easeTo({ pitch: 0, bearing: 0, duration: 600 });
+        if (z >= 15 && p < 5 && !tiltedOnce) {
+          tiltedOnce = true;
+          created.easeTo({ pitch: 55, duration: 700 });
+        } else if (z < 14) {
+          tiltedOnce = false;
+          if (p > 0) created.easeTo({ pitch: 0, bearing: 0, duration: 600 });
+        }
       });
       const geo = new maplibregl.GeolocateControl({
         positionOptions: { enableHighAccuracy: true },
@@ -161,6 +200,20 @@ export function PubMap() {
         m.addImage('pub', pubIcon(theme.brand, theme.background, false), { pixelRatio: ratio });
         m.addImage('pub-visited', pubIcon(theme.visited, theme.background, true), { pixelRatio: ratio });
         m.addImage('pub-secret', pubIcon(theme.secret, theme.background, false), { pixelRatio: ratio });
+        // Chain pubs show their brand's logo (freely licensed, from Wikimedia Commons).
+        await Promise.all(
+          Object.keys(brandData.brands).map(async (q) => {
+            const img = new Image();
+            img.src = `${root}/logos/${q}.png`;
+            try {
+              await img.decode();
+            } catch {
+              return;
+            }
+            m.addImage(`brand-${q}`, pubIcon(theme.brand, theme.background, false, img), { pixelRatio: ratio });
+            m.addImage(`brand-${q}-visited`, pubIcon(theme.visited, theme.background, true, img), { pixelRatio: ratio });
+          }),
+        );
 
         // Fade the map gradually from the Cardiff boundary outwards; outlines stay visible.
         m.addSource('fade', { type: 'geojson', data: `${root}/map/fade.geojson` });
@@ -245,12 +298,20 @@ export function PubMap() {
           minzoom: 14,
           layout: {
             'icon-image': [
-              'case',
-              ['==', ['get', 'visited'], 1],
-              'pub-visited',
-              ['==', ['get', 'secret'], 1],
-              'pub-secret',
-              'pub',
+              'coalesce',
+              [
+                'image',
+                [
+                  'case',
+                  ['==', ['get', 'brand'], ''],
+                  '',
+                  ['concat', 'brand-', ['get', 'brand'], ['case', ['==', ['get', 'visited'], 1], '-visited', '']],
+                ],
+              ],
+              [
+                'image',
+                ['case', ['==', ['get', 'visited'], 1], 'pub-visited', ['==', ['get', 'secret'], 1], 'pub-secret', 'pub'],
+              ],
             ],
             'icon-allow-overlap': true,
             'icon-anchor': 'bottom',
