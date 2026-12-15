@@ -39,7 +39,14 @@ function livenUp(m: MlMap) {
   set('landcover_wood', 'fill-color', '#93cc7b');
   set('landcover_wood', 'fill-opacity', 0.8);
   set('landuse_pitch', 'fill-color', '#c9e6b0');
-  set('building-3d', 'fill-extrusion-color', '#e6d9c6');
+  // Buildings rise to their mapped height (OSM height or levels); taller ones shade darker
+  // so the skyline reads at a glance.
+  set('building-3d', 'fill-extrusion-height', ['coalesce', ['get', 'render_height'], 6]);
+  set('building-3d', 'fill-extrusion-color', [
+    'interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 6],
+    0, '#efe6d8', 12, '#e2d2bb', 30, '#cdb593', 70, '#ad916d',
+  ]);
+  set('building-3d', 'fill-extrusion-vertical-gradient', true);
   set('building-3d', 'fill-extrusion-opacity', 0.9);
   // Our own pins show the pubs; drop the base map's pub and bar icons so nothing doubles up.
   for (const layer of m.getStyle().layers) {
@@ -175,9 +182,14 @@ export function PubMap() {
           paint: {
             // Deepens from a faint wash to solid green as the area's pubs get ticked off.
             'fill-color': ['interpolate', ['linear'], ['get', 'fraction'], 0, theme.track, 1, theme.visited],
-            'fill-opacity': ['interpolate', ['linear'], ['get', 'fraction'], 0, 0.03, 0.5, 0.3, 1, 0.5],
+            // Fades back when zoomed onto the street so the 3D buildings keep their own colour.
+            'fill-opacity': [
+              'interpolate', ['linear'], ['zoom'],
+              14, ['interpolate', ['linear'], ['get', 'fraction'], 0, 0.03, 0.5, 0.3, 1, 0.5],
+              16, ['interpolate', ['linear'], ['get', 'fraction'], 0, 0, 0.5, 0.08, 1, 0.12],
+            ],
           },
-        });
+        }, m.getLayer('building-3d') ? 'building-3d' : undefined);
         m.addLayer({
           id: 'area-line',
           type: 'line',
