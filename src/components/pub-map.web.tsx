@@ -27,8 +27,18 @@ async function loadStyle(scheme: 'light' | 'dark') {
   const text = await fetch(`${root}/map/style-${scheme}.json?v=${mapVersion.v}`).then((r) => r.text());
   return { root, style: JSON.parse(text.replaceAll('{{ORIGIN}}', root)) };
 }
-/** The dark base style has no 3D buildings: add them, keeping its own colours. */
+/** The dark base style has no 3D buildings and faint streets: add depth and lift the roads. */
 function livenDark(m: MlMap) {
+  const set = (layer: string, prop: string, value: unknown) => {
+    if (m.getLayer(layer)) m.setPaintProperty(layer, prop as never, value as never);
+  };
+  // Streets show up even zoomed out: thin grey lines, a touch lighter than the land.
+  set('highway_minor', 'line-color', '#2b2b2d');
+  set('highway_minor', 'line-width', ['interpolate', ['exponential', 1.55], ['zoom'], 10, 0.5, 13, 1.4, 20, 20]);
+  set('highway_minor', 'line-opacity', 1);
+  set('highway_major_inner', 'line-color', '#262628');
+  set('highway_major_casing', 'line-color', 'rgba(85,85,88,0.9)');
+  set('highway_path', 'line-color', '#242426');
   if (!m.getLayer('building-3d')) {
     m.addLayer({
       id: 'building-3d',
