@@ -33,7 +33,8 @@ function livenDark(m: MlMap) {
     if (m.getLayer(layer)) m.setPaintProperty(layer, prop as never, value as never);
   };
   set('background', 'background-color', '#1b1a18');
-  set('water', 'fill-color', '#1c4a72');
+  // Rivers and lakes blue; the sea keeps a plain colour.
+  set('water', 'fill-color', ['match', ['get', 'class'], 'ocean', '#232220', '#1c4a72']);
   set('waterway', 'line-color', '#2a66a0');
   set('waterway', 'line-width', ['interpolate', ['exponential', 1.3], ['zoom'], 10, 1.2, 18, 12]);
   set('landuse_park', 'fill-color', '#1d3a24');
@@ -77,7 +78,8 @@ function livenUp(m: MlMap) {
   const set = (layer: string, prop: string, value: unknown) => {
     if (m.getLayer(layer)) m.setPaintProperty(layer, prop as never, value as never);
   };
-  set('water', 'fill-color', '#86bdf0');
+  // Rivers and lakes blue; the sea keeps a plain colour.
+  set('water', 'fill-color', ['match', ['get', 'class'], 'ocean', '#e9e4dc', '#86bdf0']);
   for (const l of ['waterway_river', 'waterway_other']) set(l, 'line-color', '#86bdf0');
   set('waterway_river', 'line-width', ['interpolate', ['exponential', 1.3], ['zoom'], 10, 1.5, 18, 14]);
   set('park', 'fill-color', '#bfe3a6');
@@ -265,7 +267,7 @@ export function PubMap() {
           id: 'islands',
           type: 'fill',
           source: 'islands',
-          paint: { 'fill-color': (m.getPaintProperty('water', 'fill-color') as string) ?? theme.background },
+          paint: { 'fill-color': scheme === 'light' ? '#e9e4dc' : '#232220' },
         });
         m.addSource('fade', { type: 'geojson', data: `${root}/map/fade.geojson?v=${mapVersion.v}` });
         m.addLayer({

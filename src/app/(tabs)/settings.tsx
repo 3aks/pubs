@@ -12,7 +12,10 @@ import { useTheme } from '@/hooks/use-theme';
 import { useThemePref } from '@/hooks/use-color-scheme';
 import { setThemePref } from '@/lib/theme-pref';
 import { Chip } from '@/components/chip';
-import { makeBackup, readBackup } from '@/lib/backup';
+import { makeBackup, readBackup, today } from '@/lib/backup';
+import { PUBS } from '@/lib/pubs';
+import { decodeTicks, encodeTicks } from '@/lib/qr-backup';
+import { makeQrCard, pickQrImage, saveQrCard } from '@/lib/qr-card';
 import { pickBackupFile, saveBackupFile } from '@/lib/backup-file';
 import { canPromptInstall, isIOS, isStandalone, onInstallAvailable, promptInstall } from '@/lib/install';
 import { useTracker } from '@/state/tracker';
@@ -48,6 +51,28 @@ export default function SettingsScreen() {
       setStatus(`Backup saved with ${count} ${count === 1 ? 'pub' : 'pubs'}.`);
     } catch (e) {
       if ((e as Error).name !== 'AbortError') setStatus((e as Error).message);
+    }
+  }
+
+  async function onSavePicture() {
+    try {
+      const date = today();
+      await saveQrCard(await makeQrCard(encodeTicks(ticks), count, date), date);
+      markBackedUp();
+      setStatus(`Backup picture saved with ${count} ${count === 1 ? 'pub' : 'pubs'}.`);
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') setStatus((e as Error).message);
+    }
+  }
+
+  async function onRestorePicture() {
+    try {
+      const restored = decodeTicks(await pickQrImage(), PUBS.map((p) => p.id));
+      restore(makeBackup(restored, settings));
+      const n = Object.keys(restored).length;
+      setStatus(`Restored ${n} ${n === 1 ? 'pub' : 'pubs'} from the picture. Nothing was removed.`);
+    } catch (e) {
+      setStatus((e as Error).message);
     }
   }
 
@@ -122,14 +147,21 @@ export default function SettingsScreen() {
 
       <Section title="Backup">
         <ThemedText themeColor="textSecondary">
-          Your ticks live only on this phone. No account, nothing uploaded. Save a backup file now
-          and then in case you lose your phone or clear your browser.
+          Your ticks live only on this phone. No account, nothing uploaded. Save a backup picture
+          now and then: it says how many pubs you&apos;ve saved, with a QR code under it. Keep it in
+          your photos, and restore by picking it, or a photo of it, on any phone.
         </ThemedText>
         <ThemedText type="small" themeColor="textSecondary">
           Last backup: {lastBackup ? ago(lastBackup) : 'never'}
         </ThemedText>
-        <Button kind="primary" label="Save backup" onPress={onSave} />
-        <Button label="Restore backup" onPress={onRestore} accessibilityHint="Adds ticks from a backup file. Nothing is removed." />
+        <Button kind="primary" label="Save backup picture" onPress={onSavePicture} />
+        <Button
+          label="Restore from picture"
+          onPress={onRestorePicture}
+          accessibilityHint="Pick the backup picture or take a photo of its QR code. Adds ticks; nothing is removed."
+        />
+        <Button label="Save backup file" onPress={onSave} />
+        <Button label="Restore backup file" onPress={onRestore} accessibilityHint="Adds ticks from a backup file. Nothing is removed." />
         {/* Always mounted so screen readers announce each new message. */}
         <ThemedText type="small" role="status" aria-live="polite">
           {status ?? ''}
