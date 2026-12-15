@@ -216,6 +216,14 @@ export function PubMap() {
         );
 
         // Fade the map gradually from the Cardiff boundary outwards; outlines stay visible.
+        // Paint the offshore island in the council area (Flat Holm) over as sea.
+        m.addSource('islands', { type: 'geojson', data: `${root}/map/islands.geojson` });
+        m.addLayer({
+          id: 'islands',
+          type: 'fill',
+          source: 'islands',
+          paint: { 'fill-color': (m.getPaintProperty('water', 'fill-color') as string) ?? theme.background },
+        });
         m.addSource('fade', { type: 'geojson', data: `${root}/map/fade.geojson` });
         m.addLayer({
           id: 'fade',

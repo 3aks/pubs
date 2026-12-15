@@ -12,7 +12,7 @@ import path from 'node:path';
 import bboxPolygon from '@turf/bbox-polygon';
 import buffer from '@turf/buffer';
 import difference from '@turf/difference';
-import { featureCollection } from '@turf/helpers';
+import { featureCollection, polygon } from '@turf/helpers';
 import intersect from '@turf/intersect';
 import union from '@turf/union';
 import polylabel from 'polylabel';
@@ -57,9 +57,19 @@ async function boundary() {
   const [hit] = await get(
     'https://nominatim.openstreetmap.org/lookup?osm_ids=R1625787&format=geojson&polygon_geojson=1&polygon_threshold=0.0003',
   ).then((d) => d.features);
-  const cardiff = { type: 'Feature', properties: { name: 'Cardiff' }, geometry: hit.geometry };
-  cardiffGeometry = hit.geometry;
+  // Mainland only: the council area also takes in Flat Holm out in the channel, which we drop
+  // and paint over as sea so only the city shows.
+  const parts = hit.geometry.type === 'Polygon' ? [hit.geometry.coordinates] : hit.geometry.coordinates;
+  const size = (p) => Math.abs(p[0].reduce((a, [x1, y1], i, r) => a + x1 * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * y1, 0));
+  const byArea = [...parts].sort((a, b) => size(b) - size(a));
+  const mainland = { type: 'Polygon', coordinates: byArea[0] };
+  const cardiff = { type: 'Feature', properties: { name: 'Cardiff' }, geometry: mainland };
+  cardiffGeometry = mainland;
   await write('cardiff.geojson', cardiff);
+  await write('islands.geojson', {
+    type: 'FeatureCollection',
+    features: byArea.slice(1).map((p) => buffer(polygon(p), 0.25, { units: 'kilometers' })),
+  });
 
   // Fade: stacked "world minus Cardiff grown by d km" masks. Each adds a little paint, so the
   // map fades gradually from the city edge outwards instead of stopping at a hard line.
@@ -93,12 +103,20 @@ function labelPoint(feature) {
   return polylabel(biggest, 0.0002);
 }
 
+// Drop ward parts that lie offshore (Butetown ward takes in Flat Holm).
+function mainlandOnly(geometry, near) {
+  if (geometry.type !== 'MultiPolygon') return geometry;
+  const keep = geometry.coordinates.filter((p) => intersect(featureCollection([polygon(p), near])));
+  return keep.length === 1 ? { type: 'Polygon', coordinates: keep[0] } : { type: 'MultiPolygon', coordinates: keep };
+}
+
 async function areas() {
   const url =
     'https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Wards_December_2024_Boundaries_UK_BGC/FeatureServer/0/query' +
     "?where=LAD24CD%3D%27W06000015%27&outFields=WD24NM&outSR=4326&f=geojson";
   const wards = (await get(url)).features;
   const box = bboxPolygon([CITY_CENTRE.west, CITY_CENTRE.south, CITY_CENTRE.east, CITY_CENTRE.north]);
+  const near = buffer({ type: 'Feature', properties: {}, geometry: cardiffGeometry }, 1, { units: 'kilometers' });
   const out = [];
   const centre = [];
   for (const w of wards) {
@@ -110,7 +128,7 @@ async function areas() {
       if (inside) centre.push(inside);
       geom = difference(featureCollection([w, box])) ?? w;
     }
-    out.push({ type: 'Feature', properties: { area: name }, geometry: geom.geometry });
+    out.push({ type: 'Feature', properties: { area: name }, geometry: mainlandOnly(geom.geometry, near) });
   }
   const cc = centre.length > 1 ? union(featureCollection(centre)) : centre[0];
   out.push({ type: 'Feature', properties: { area: 'City Centre' }, geometry: cc.geometry });
