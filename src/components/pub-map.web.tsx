@@ -12,7 +12,8 @@ import { BASE_URL } from '@/lib/base';
 import { Colors, Radius, Spacing, TabBarHeight } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { coarsePosition, distanceMetres, formatDistance } from '@/lib/geo';
-import { areaProgress, cityProgress, countedPubs } from '@/lib/progress';
+import { areaProgress, cityProgress, countedPubs, fraction } from '@/lib/progress';
+import { pubIcon } from '@/lib/pub-icon';
 import { AREAS, PUBS, pubById } from '@/lib/pubs';
 import { useIsKnown, useLocation } from '@/state/location';
 import { useTracker } from '@/state/tracker';
@@ -23,7 +24,34 @@ async function loadStyle(scheme: 'light' | 'dark') {
   const text = await fetch(`${root}/map/style-${scheme}.json`).then((r) => r.text());
   return { root, style: JSON.parse(text.replaceAll('{{ORIGIN}}', root)) };
 }
-const CARDIFF = { center: [-3.18, 51.49] as [number, number], zoom: 12 };
+/** Richer colours for the light map: bluer water, greener parks and grass, warm 3D buildings. */
+function livenUp(m: MlMap) {
+  const set = (layer: string, prop: string, value: unknown) => {
+    if (m.getLayer(layer)) m.setPaintProperty(layer, prop as never, value as never);
+  };
+  set('water', 'fill-color', '#86bdf0');
+  for (const l of ['waterway_river', 'waterway_other']) set(l, 'line-color', '#86bdf0');
+  set('waterway_river', 'line-width', ['interpolate', ['exponential', 1.3], ['zoom'], 10, 1.5, 18, 14]);
+  set('park', 'fill-color', '#bfe3a6');
+  set('park', 'fill-opacity', 0.9);
+  set('landcover_grass', 'fill-color', '#b3dc95');
+  set('landcover_grass', 'fill-opacity', 0.75);
+  set('landcover_wood', 'fill-color', '#93cc7b');
+  set('landcover_wood', 'fill-opacity', 0.8);
+  set('landuse_pitch', 'fill-color', '#c9e6b0');
+  set('building-3d', 'fill-extrusion-color', '#e6d9c6');
+  set('building-3d', 'fill-extrusion-opacity', 0.9);
+  // Our own pins show the pubs; drop the base map's pub and bar icons so nothing doubles up.
+  for (const layer of m.getStyle().layers) {
+    if ('source-layer' in layer && layer['source-layer'] === 'poi') {
+      const notPub = ['!', ['in', ['get', 'class'], ['literal', ['beer', 'bar']]]];
+      const f = m.getFilter(layer.id);
+      m.setFilter(layer.id, (f ? ['all', f, notPub] : notPub) as never);
+    }
+  }
+}
+
+const CARDIFF = { center: [-3.19, 51.505] as [number, number], zoom: 11 };
 const FONT = ['Noto Sans Bold'];
 
 export function PubMap() {
@@ -37,12 +65,14 @@ export function PubMap() {
   const mapRef = useRef<MlMap | null>(null);
   const [ready, setReady] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const areaShapes = useRef<GeoJSON.FeatureCollection | null>(null);
 
   const pubs = useMemo(() => countedPubs(PUBS, settings.studentMode), [settings.studentMode]);
-  const city = useMemo(
-    () => cityProgress(areaProgress(AREAS, PUBS, ticks, settings.studentMode)),
+  const rows = useMemo(
+    () => areaProgress(AREAS, PUBS, ticks, settings.studentMode),
     [ticks, settings.studentMode],
   );
+  const city = cityProgress(rows);
 
   const data = useMemo(() => {
     const known: GeoJSON.Feature[] = [];
@@ -53,7 +83,7 @@ export function PubMap() {
         known.push({
           type: 'Feature',
           geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
-          properties: { id: p.id, visited: ticked ? 1 : 0, secret: p.secret ? 1 : 0 },
+          properties: { id: p.id, name: p.name, visited: ticked ? 1 : 0, secret: p.secret ? 1 : 0 },
         });
       } else {
         const c = coarsePosition(p);
@@ -86,6 +116,7 @@ export function PubMap() {
         center: CARDIFF.center,
         zoom: CARDIFF.zoom,
         minZoom: 10,
+        maxPitch: 65,
         maxBounds: [
           [-3.48, 51.32],
           [-2.93, 51.63],
@@ -95,7 +126,17 @@ export function PubMap() {
       });
       map = created;
       mapRef.current = created;
-      created.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+      created.addControl(
+        new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }),
+        'top-right',
+      );
+      // Tilt into 3D buildings when zoomed in on the street; flatten again when zoomed out.
+      created.on('zoomend', () => {
+        const z = created.getZoom();
+        const p = created.getPitch();
+        if (z >= 15.5 && p < 20) created.easeTo({ pitch: 55, duration: 600 });
+        else if (z < 14 && p > 0) created.easeTo({ pitch: 0, bearing: 0, duration: 600 });
+      });
       const geo = new maplibregl.GeolocateControl({
         positionOptions: { enableHighAccuracy: true },
         trackUserLocation: true,
@@ -106,39 +147,58 @@ export function PubMap() {
         setPosition({ lat: e.coords.latitude, lon: e.coords.longitude }),
       );
 
-      created.on('load', () => {
+      created.on('load', async () => {
         const m = created;
-        m.addSource('pubs', {
-          type: 'geojson',
-          data: { type: 'FeatureCollection', features: [] },
-          cluster: true,
-          clusterRadius: 44,
-          clusterMaxZoom: 14,
-          clusterProperties: { visited: ['+', ['get', 'visited']] },
-        });
+        if (scheme === 'light') livenUp(m);
+        const ratio = 2;
+        m.addImage('pub', pubIcon(theme.brand, theme.background, false), { pixelRatio: ratio });
+        m.addImage('pub-visited', pubIcon(theme.visited, theme.background, true), { pixelRatio: ratio });
+        m.addImage('pub-secret', pubIcon(theme.secret, theme.background, false), { pixelRatio: ratio });
+
         // Fade the map gradually from the Cardiff boundary outwards; outlines stay visible.
         m.addSource('fade', { type: 'geojson', data: `${root}/map/fade.geojson` });
-        m.addSource('cardiff', { type: 'geojson', data: `${root}/map/cardiff.geojson` });
         m.addLayer({
           id: 'fade',
           type: 'fill',
           source: 'fade',
           paint: { 'fill-color': theme.background, 'fill-opacity': 0.18, 'fill-antialias': false },
         });
+
+        // The 29 areas: tinted by progress, with clear borders and a "Roath 2/9" label.
+        areaShapes.current = await fetch(`${root}/map/areas.geojson`).then((r) => r.json());
+        m.addSource('areas', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+        m.addSource('area-labels', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
         m.addLayer({
-          id: 'cardiff-edge',
-          type: 'line',
-          source: 'cardiff',
-          paint: { 'line-color': theme.brand, 'line-width': 2, 'line-opacity': 0.55, 'line-dasharray': [3, 2] },
+          id: 'area-fill',
+          type: 'fill',
+          source: 'areas',
+          paint: {
+            // Deepens from a faint wash to solid green as the area's pubs get ticked off.
+            'fill-color': ['interpolate', ['linear'], ['get', 'fraction'], 0, theme.track, 1, theme.visited],
+            'fill-opacity': ['interpolate', ['linear'], ['get', 'fraction'], 0, 0.03, 0.5, 0.3, 1, 0.5],
+          },
         });
+        m.addLayer({
+          id: 'area-line',
+          type: 'line',
+          source: 'areas',
+          paint: {
+            'line-color': theme.brand,
+            'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.6, 14, 1.2],
+            'line-opacity': 0.35,
+            'line-dasharray': [4, 3],
+          },
+        });
+        m.addSource('pubs', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
         m.addSource('secrets', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
 
         m.addLayer({
           id: 'secret-dots',
           type: 'circle',
           source: 'secrets',
+          minzoom: 11,
           paint: {
-            'circle-radius': 14,
+            'circle-radius': 12,
             'circle-color': theme.secret,
             'circle-opacity': 0.85,
             'circle-stroke-width': 2,
@@ -149,69 +209,81 @@ export function PubMap() {
           id: 'secret-label',
           type: 'symbol',
           source: 'secrets',
-          layout: { 'text-field': '?', 'text-font': FONT, 'text-size': 16, 'text-allow-overlap': true },
+          minzoom: 11,
+          layout: { 'text-field': '?', 'text-font': FONT, 'text-size': 15, 'text-allow-overlap': true },
           paint: { 'text-color': theme.background },
         });
-        m.addLayer({
-          id: 'clusters',
-          type: 'circle',
-          source: 'pubs',
-          filter: ['has', 'point_count'],
-          paint: {
-            'circle-color': theme.brand,
-            'circle-radius': ['step', ['get', 'point_count'], 17, 10, 21, 30, 26],
-            'circle-stroke-width': 3,
-            'circle-stroke-color': theme.background,
-          },
-        });
-        m.addLayer({
-          id: 'cluster-count',
-          type: 'symbol',
-          source: 'pubs',
-          filter: ['has', 'point_count'],
-          layout: {
-            'text-field': ['concat', ['to-string', ['get', 'visited']], '/', ['get', 'point_count_abbreviated']],
-            'text-font': FONT,
-            'text-size': 12,
-            'text-allow-overlap': true,
-          },
-          paint: { 'text-color': theme.onBrand },
-        });
+        // Zoomed out: small dots. Zoomed in: a pint-glass pub icon, green with a tick once visited.
         m.addLayer({
           id: 'pub-dots',
           type: 'circle',
           source: 'pubs',
-          filter: ['!', ['has', 'point_count']],
+          maxzoom: 14,
           paint: {
-            'circle-radius': 9,
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 2.5, 13.9, 6],
             'circle-color': ['case', ['==', ['get', 'visited'], 1], theme.visited, theme.brand],
-            'circle-stroke-width': 3,
-            'circle-stroke-color': ['case', ['==', ['get', 'secret'], 1], theme.secret, theme.background],
+            'circle-stroke-width': 1.5,
+            'circle-stroke-color': theme.background,
           },
         });
         m.addLayer({
-          id: 'pub-check',
+          id: 'pub-icons',
           type: 'symbol',
           source: 'pubs',
-          filter: ['all', ['!', ['has', 'point_count']], ['==', ['get', 'visited'], 1]],
-          layout: { 'text-field': '✓', 'text-font': FONT, 'text-size': 12, 'text-allow-overlap': true },
-          paint: { 'text-color': theme.background },
+          minzoom: 14,
+          layout: {
+            'icon-image': [
+              'case',
+              ['==', ['get', 'visited'], 1],
+              'pub-visited',
+              ['==', ['get', 'secret'], 1],
+              'pub-secret',
+              'pub',
+            ],
+            'icon-allow-overlap': true,
+            'icon-anchor': 'bottom',
+            'text-field': ['get', 'name'],
+            'text-font': FONT,
+            'text-size': 12,
+            'text-anchor': 'top',
+            'text-offset': [0, 0.2],
+            'text-optional': true,
+          },
+          paint: { 'text-color': theme.text, 'text-halo-color': theme.background, 'text-halo-width': 2 },
         });
 
-        m.on('click', 'clusters', async (e) => {
-          const f = e.features?.[0];
-          if (!f) return;
-          const src = m.getSource('pubs') as GeoJSONSource;
-          const zoom = await src.getClusterExpansionZoom(f.properties.cluster_id);
-          m.easeTo({ center: (f.geometry as GeoJSON.Point).coordinates as [number, number], zoom });
+        // Area names and counts sit on top of the dots so they stay readable.
+        m.addLayer({
+          id: 'area-label',
+          type: 'symbol',
+          source: 'area-labels',
+          maxzoom: 14.5,
+          layout: {
+            'text-field': ['format', ['get', 'area'], { 'font-scale': 0.85 }, '\n', {}, ['get', 'count'], { 'font-scale': 1.15 }],
+            'text-font': FONT,
+            'text-size': ['interpolate', ['linear'], ['zoom'], 10, 11, 13, 14],
+            'text-max-width': 8,
+            // Every area always shows its count, even where neighbours are tight.
+            'text-allow-overlap': true,
+          },
+          paint: {
+            'text-color': theme.brand,
+            'text-halo-color': theme.background,
+            'text-halo-width': 2,
+            'text-opacity': ['interpolate', ['linear'], ['zoom'], 13.5, 1, 14.5, 0],
+          },
         });
-        m.on('click', 'pub-dots', (e) => setSelected(e.features?.[0]?.properties.id ?? null));
+
+        const pick = (e: { features?: { properties: Record<string, string> }[] }) =>
+          setSelected(e.features?.[0]?.properties.id ?? null);
+        m.on('click', 'pub-dots', pick);
+        m.on('click', 'pub-icons', pick);
         m.on('click', 'secret-dots', () => setSelected('secret'));
         m.on('click', (e) => {
-          const hit = m.queryRenderedFeatures(e.point, { layers: ['pub-dots', 'clusters', 'secret-dots'] });
+          const hit = m.queryRenderedFeatures(e.point, { layers: ['pub-dots', 'pub-icons', 'secret-dots'] });
           if (!hit.length) setSelected(null);
         });
-        for (const layer of ['clusters', 'pub-dots', 'secret-dots']) {
+        for (const layer of ['pub-dots', 'pub-icons', 'secret-dots']) {
           m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
           m.on('mouseleave', layer, () => (m.getCanvas().style.cursor = ''));
         }
@@ -233,7 +305,28 @@ export function PubMap() {
     if (!ready || !m) return;
     (m.getSource('pubs') as GeoJSONSource | undefined)?.setData(data.known);
     (m.getSource('secrets') as GeoJSONSource | undefined)?.setData(data.secrets);
-  }, [ready, data]);
+    const shapes = areaShapes.current;
+    if (shapes) {
+      const byArea = new Map(rows.map((r) => [r.area, r]));
+      const features = shapes.features.map((f) => {
+        const r = byArea.get(f.properties!.area);
+        const done = r && r.total > 0 && r.visited >= r.total ? 1 : 0;
+        return { ...f, properties: { ...f.properties, fraction: r ? fraction(r.visited, r.total) : 0, done } };
+      });
+      (m.getSource('areas') as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features });
+      (m.getSource('area-labels') as GeoJSONSource | undefined)?.setData({
+        type: 'FeatureCollection',
+        features: shapes.features.map((f) => {
+          const r = byArea.get(f.properties!.area);
+          return {
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [f.properties!.lon, f.properties!.lat] },
+            properties: { area: f.properties!.area, count: r ? `${r.visited}/${r.total}` : '0/0' },
+          };
+        }),
+      });
+    }
+  }, [ready, data, rows]);
 
   const pub = selected && selected !== 'secret' ? pubById(selected) : undefined;
   const distance = pub && position ? formatDistance(distanceMetres(position, pub)) : null;

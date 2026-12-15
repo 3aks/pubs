@@ -9,7 +9,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import bboxPolygon from '@turf/bbox-polygon';
 import buffer from '@turf/buffer';
+import difference from '@turf/difference';
+import { featureCollection } from '@turf/helpers';
+import intersect from '@turf/intersect';
+import union from '@turf/union';
+import polylabel from 'polylabel';
 
 const OUT = path.join(import.meta.dirname, '..', 'public', 'map');
 const UA = { 'User-Agent': 'cardiff-pubs-map-build/1.0' };
@@ -52,6 +58,7 @@ async function boundary() {
     'https://nominatim.openstreetmap.org/lookup?osm_ids=R1625787&format=geojson&polygon_geojson=1&polygon_threshold=0.0003',
   ).then((d) => d.features);
   const cardiff = { type: 'Feature', properties: { name: 'Cardiff' }, geometry: hit.geometry };
+  cardiffGeometry = hit.geometry;
   await write('cardiff.geojson', cardiff);
 
   // Fade: stacked "world minus Cardiff grown by d km" masks. Each adds a little paint, so the
@@ -69,6 +76,52 @@ async function boundary() {
   });
   await write('fade.geojson', { type: 'FeatureCollection', features });
   console.log(`boundary: ok, ${rings.length} fade rings`);
+}
+
+// App areas from the ONS ward boundaries (Dec 2024, generalised, OGL). City Centre is the same
+// box pull_cardiff_pubs.py uses, cut out of Cathays and Butetown.
+const WARD_TO_AREA = { Plasnewydd: 'Roath', Butetown: 'Cardiff Bay', Radyr: 'Radyr & Morganstown' };
+const CITY_CENTRE = { south: 51.4745, north: 51.486, west: -3.187, east: -3.168 };
+
+function labelPoint(feature) {
+  const polys = feature.geometry.type === 'Polygon' ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+  const ring = (p) => Math.abs(p[0].reduce((a, [x1, y1], i, r) => {
+    const [x2, y2] = r[(i + 1) % r.length];
+    return a + x1 * y2 - x2 * y1;
+  }, 0));
+  const biggest = polys.reduce((a, b) => (ring(b) > ring(a) ? b : a));
+  return polylabel(biggest, 0.0002);
+}
+
+async function areas() {
+  const url =
+    'https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Wards_December_2024_Boundaries_UK_BGC/FeatureServer/0/query' +
+    "?where=LAD24CD%3D%27W06000015%27&outFields=WD24NM&outSR=4326&f=geojson";
+  const wards = (await get(url)).features;
+  const box = bboxPolygon([CITY_CENTRE.west, CITY_CENTRE.south, CITY_CENTRE.east, CITY_CENTRE.north]);
+  const out = [];
+  const centre = [];
+  for (const w of wards) {
+    const ward = w.properties.WD24NM;
+    let name = WARD_TO_AREA[ward] ?? ward.replace(' and ', ' & ');
+    let geom = w;
+    if (ward === 'Cathays' || ward === 'Butetown') {
+      const inside = intersect(featureCollection([w, box]));
+      if (inside) centre.push(inside);
+      geom = difference(featureCollection([w, box])) ?? w;
+    }
+    out.push({ type: 'Feature', properties: { area: name }, geometry: geom.geometry });
+  }
+  const cc = centre.length > 1 ? union(featureCollection(centre)) : centre[0];
+  out.push({ type: 'Feature', properties: { area: 'City Centre' }, geometry: cc.geometry });
+  for (const f of out) {
+    const [lon, lat] = labelPoint(f);
+    f.properties.lon = +lon.toFixed(5);
+    f.properties.lat = +lat.toFixed(5);
+  }
+  await write('areas.geojson', featureCollection(out));
+  console.log(`areas: ${out.length}`);
+  return out;
 }
 
 async function tiles() {
@@ -91,6 +144,8 @@ async function tiles() {
   return tilejson;
 }
 
+let cardiffGeometry;
+
 async function style(name, out, tilejson, fonts) {
   const s = await get(`https://tiles.openfreemap.org/styles/${name}`);
   const keep = Object.entries(s.sources).find(([, src]) => src.url?.includes('openfreemap.org/planet'))[0];
@@ -106,6 +161,13 @@ async function style(name, out, tilejson, fonts) {
     },
   };
   s.layers = s.layers.filter((l) => !l.source || l.source === keep);
+  // Outside Cardiff keep only land, water and coast: roads, rail and every label stop at the boundary.
+  const inside = ['within', cardiffGeometry];
+  for (const l of s.layers) {
+    if (l.type === 'symbol' || ['transportation', 'aeroway'].includes(l['source-layer'])) {
+      l.filter = l.filter ? ['all', l.filter, inside] : inside;
+    }
+  }
   for (const l of s.layers) {
     const f = l.layout?.['text-font'];
     if (Array.isArray(f) && f.every((x) => typeof x === 'string')) fonts.add(f.join(','));
@@ -131,6 +193,7 @@ async function style(name, out, tilejson, fonts) {
 
 await fs.rm(OUT, { recursive: true, force: true });
 await boundary();
+await areas();
 const tilejson = await tiles();
 const fonts = new Set(['Noto Sans Bold']); // our own pin labels
 await style('liberty', 'style-light.json', tilejson, fonts);

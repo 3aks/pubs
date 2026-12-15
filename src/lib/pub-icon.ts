@@ -1,0 +1,60 @@
+/**
+ * Draws the map's pub marker: a pin with a pint glass, at 2x for sharp screens.
+ * Visited pubs get a tick badge so the state never relies on colour alone.
+ */
+export function pubIcon(fill: string, paper: string, visited: boolean): ImageData {
+  const w = 64;
+  const h = 76;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d')!;
+
+  // Pin: circle with a point at the bottom.
+  g.beginPath();
+  g.arc(32, 30, 26, Math.PI * 0.8, Math.PI * 2.2);
+  g.lineTo(32, 72);
+  g.closePath();
+  g.fillStyle = fill;
+  g.fill();
+  g.lineWidth = 4;
+  g.strokeStyle = paper;
+  g.stroke();
+
+  // Pint glass: tapered body with a foam head.
+  g.fillStyle = paper;
+  g.beginPath();
+  g.moveTo(21, 18);
+  g.lineTo(43, 18);
+  g.lineTo(40, 44);
+  g.lineTo(24, 44);
+  g.closePath();
+  g.fill();
+  g.fillStyle = fill;
+  g.globalAlpha = 0.45;
+  g.fillRect(24, 25, 16, 16);
+  g.globalAlpha = 1;
+  g.fillStyle = paper;
+  for (const [x, r] of [[24, 5], [30, 6], [37, 5]] as const) {
+    g.beginPath();
+    g.arc(x, 18, r, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  if (visited) {
+    g.beginPath();
+    g.arc(50, 46, 11, 0, Math.PI * 2);
+    g.fillStyle = paper;
+    g.fill();
+    g.strokeStyle = fill;
+    g.lineWidth = 3.5;
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    g.beginPath();
+    g.moveTo(45, 46);
+    g.lineTo(49, 50);
+    g.lineTo(56, 42);
+    g.stroke();
+  }
+  return g.getImageData(0, 0, w, h);
+}
