@@ -15,6 +15,7 @@ import { distanceMetres, formatDistance, REVEAL_METRES } from '@/lib/geo';
 import { openExternal } from '@/lib/open-external';
 import { PUBS, areaSlug, pubBySlug } from '@/lib/pubs';
 import { useIsKnown, useLocation } from '@/state/location';
+import { useFriends } from '@/state/friends';
 import { useTracker } from '@/state/tracker';
 
 /** One static page per public pub; secret pubs get no page in the HTML, so they stay secret. */
@@ -33,6 +34,7 @@ export function generateMetadata(_req: unknown, params: { slug: string }): Metad
 
 export default function PubScreen() {
   const theme = useTheme();
+  const { friends } = useFriends();
   const { slug } = useLocalSearchParams<{ slug: string }>();
   const { ticks } = useTracker();
   const { position } = useLocation();
@@ -62,6 +64,7 @@ export default function PubScreen() {
     );
   }
 
+  const friendsHere = friends.filter((f) => f.ticks[pub.id]);
   const directions = `https://www.google.com/maps/dir/?api=1&destination=${pub.lat},${pub.lon}&travelmode=walking`;
   const osm = pub.osmId ? `https://www.openstreetmap.org/${pub.osmId}` : null;
   const distance = position ? formatDistance(distanceMetres(position, pub)) : null;
@@ -87,6 +90,11 @@ export default function PubScreen() {
 
       <PubPhoto pubId={pub.id} />
       <TickButton pub={pub} />
+      {friendsHere.length ? (
+        <ThemedText themeColor="textSecondary">
+          Also ticked by {friendsHere.map((f) => f.name).join(', ')}
+        </ThemedText>
+      ) : null}
 
       <View style={styles.facts}>
         <ThemedText selectable>

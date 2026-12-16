@@ -3,7 +3,12 @@
  * The backup picture: "Saved X pubs" over a QR code. People keep it in their photos and
  * restore by picking it (or a photo of it) in the app.
  */
-export async function makeQrCard(code: string, saved: number, date: string): Promise<Blob> {
+export async function makeQrCard(
+  code: string,
+  saved: number,
+  date: string,
+  card: { heading?: string; footer?: string } = {},
+): Promise<Blob> {
   const W = 720;
   const H = 960;
   const c = Object.assign(document.createElement('canvas'), { width: W, height: H });
@@ -19,7 +24,7 @@ export async function makeQrCard(code: string, saved: number, date: string): Pro
   g.fillText('Cardiff Pubs', W / 2, 92);
   g.fillStyle = '#1C1917';
   g.font = '800 64px system-ui, sans-serif';
-  g.fillText(`Saved ${saved} ${saved === 1 ? 'pub' : 'pubs'}`, W / 2, 180);
+  g.fillText(card.heading ?? `Saved ${saved} ${saved === 1 ? 'pub' : 'pubs'}`, W / 2, 180);
   g.fillStyle = '#57534E';
   g.font = '400 28px system-ui, sans-serif';
   g.fillText(date, W / 2, 226);
@@ -34,13 +39,12 @@ export async function makeQrCard(code: string, saved: number, date: string): Pro
 
   g.fillStyle = '#57534E';
   g.font = '400 26px system-ui, sans-serif';
-  g.fillText('To restore: You → Restore from picture', W / 2, 890);
+  g.fillText(card.footer ?? 'To restore: You → Restore from picture', W / 2, 890);
   return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not draw the picture.'))), 'image/png'));
 }
 
 /** Saves the picture: share sheet on phones (straight to Photos), download elsewhere. */
-export async function saveQrCard(blob: Blob, date: string) {
-  const name = `cardiff-pubs-${date}.png`;
+export async function saveQrCard(blob: Blob, date: string, name = `cardiff-pubs-${date}.png`) {
   const file = new File([blob], name, { type: 'image/png' });
   if (navigator.canShare?.({ files: [file] })) {
     try {

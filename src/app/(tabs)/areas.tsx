@@ -8,8 +8,9 @@ import { Screen } from "@/components/screen";
 import { ThemedText } from "@/components/themed-text";
 import { Radius, Spacing } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
-import { areaProgress, cityProgress, type AreaProgress } from "@/lib/progress";
+import { areaProgress, cityProgress, countedPubs, type AreaProgress } from "@/lib/progress";
 import { AREAS, PUBS, areaSlug } from "@/lib/pubs";
+import { useFriends } from "@/state/friends";
 import { useTracker } from "@/state/tracker";
 
 export function generateMetadata(): Metadata {
@@ -64,6 +65,12 @@ export default function AreasScreen() {
 
 function AreaTile({ row }: { row: AreaProgress }) {
   const theme = useTheme();
+  const { friends } = useFriends();
+  const { settings } = useTracker();
+  const areaIds = countedPubs(PUBS, settings.studentMode).filter((p) => p.area === row.area).map((p) => p.id);
+  const others = friends
+    .map((f) => ({ name: f.name, n: areaIds.filter((id) => f.ticks[id]).length }))
+    .filter((f) => f.n > 0);
   const done = row.total > 0 && row.visited >= row.total;
   return (
     <View style={styles.link}>
@@ -109,6 +116,11 @@ function AreaTile({ row }: { row: AreaProgress }) {
               label={`${row.area} progress`}
               height={6}
             />
+            {others.length ? (
+              <ThemedText type="small" themeColor="textSecondary" numberOfLines={2}>
+                {others.map((f) => `${f.name} ${f.n}`).join(' · ')}
+              </ThemedText>
+            ) : null}
             {row.secretsLeft ? (
               <ThemedText type="small" style={{ color: theme.secret }}>
                 {row.secretsLeft} secret{" "}

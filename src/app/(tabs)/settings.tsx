@@ -1,13 +1,13 @@
 import type { Metadata } from 'expo-router/server';
 import { useState, useSyncExternalStore } from 'react';
-import { Platform, StyleSheet, Switch, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
 
 import { Button } from '@/components/button';
 import { ExternalLink } from '@/components/external-link';
 import { Screen } from '@/components/screen';
 import { Section } from '@/components/section';
 import { ThemedText } from '@/components/themed-text';
-import { Spacing } from '@/constants/theme';
+import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useThemePref } from '@/hooks/use-color-scheme';
 import { setThemePref } from '@/lib/theme-pref';
@@ -19,6 +19,9 @@ import { makeQrCard, pickQrImage, saveQrCard } from '@/lib/qr-card';
 import { pickBackupFile, saveBackupFile } from '@/lib/backup-file';
 import { canPromptInstall, isIOS, isStandalone, onInstallAvailable, promptInstall } from '@/lib/install';
 import { useTracker } from '@/state/tracker';
+import { useFriends } from '@/state/friends';
+import { BASE_URL } from '@/lib/base';
+import { decodeFriend, encodeFriend, friendLink, MAX_NAME } from '@/lib/friends';
 
 const noop = () => () => {};
 
@@ -43,6 +46,55 @@ export default function SettingsScreen() {
   const installable = useSyncExternalStore(onInstallAvailable, canPromptInstall, () => false);
   const standalone = useSyncExternalStore(noop, isStandalone, () => true);
   const count = Object.keys(ticks).length;
+  const { me, friends, setMyName, addFriend, removeFriend } = useFriends();
+  const [name, setName] = useState<string | null>(null);
+  const [friendStatus, setFriendStatus] = useState<string | null>(null);
+  const myName = name ?? me?.name ?? '';
+
+  function myLink() {
+    if (!me) throw new Error('Still loading, try again.');
+    if (!myName.trim()) throw new Error('Add your name first, so friends know who you are.');
+    return friendLink(window.location.origin, BASE_URL, encodeFriend({ ...me, name: myName }, ticks));
+  }
+
+  async function onShareLink() {
+    try {
+      const url = myLink();
+      if (navigator.share) {
+        await navigator.share({ title: 'Cardiff Pubs', text: `My Cardiff pub progress: ${count} pubs`, url });
+      } else {
+        await navigator.clipboard.writeText(url);
+        setFriendStatus('Link copied. Send it to a friend.');
+      }
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') setFriendStatus((e as Error).message);
+    }
+  }
+
+  async function onFriendPicture() {
+    try {
+      const date = today();
+      const card = await makeQrCard(myLink(), count, date, {
+        heading: `${myName.trim()}: ${count} ${count === 1 ? 'pub' : 'pubs'}`,
+        footer: 'Scan with your camera to add me as a friend',
+      });
+      await saveQrCard(card, date, `cardiff-pubs-friend-${date}.png`);
+      setFriendStatus('Friend picture saved. Friends scan it with their camera.');
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') setFriendStatus((e as Error).message);
+    }
+  }
+
+  async function onAddFromPicture() {
+    try {
+      const f = decodeFriend(await pickQrImage(), PUBS.map((p) => p.id));
+      if (f.id === me?.id) throw new Error('That is your own friend code.');
+      const isNew = addFriend(f);
+      setFriendStatus(isNew ? `${f.name} added.` : `${f.name}'s progress updated.`);
+    } catch (e) {
+      setFriendStatus((e as Error).message);
+    }
+  }
 
   async function onSave() {
     try {
@@ -145,6 +197,52 @@ export default function SettingsScreen() {
         </View>
       </Section>
 
+      <Section title="Friends">
+        <ThemedText themeColor="textSecondary">
+          Share your progress with a link or a QR picture. Friends who open it see your ticks next to
+          theirs. No account: the ticks travel inside the link, and you share again to update them.
+        </ThemedText>
+        <TextInput
+          value={myName}
+          onChangeText={setName}
+          onBlur={() => setMyName(myName)}
+          placeholder="Your name"
+          placeholderTextColor={theme.textSecondary}
+          aria-label="Your name, shown to friends"
+          maxLength={MAX_NAME}
+          autoComplete="given-name"
+          enterKeyHint="done"
+          style={[styles.input, { color: theme.text, backgroundColor: theme.backgroundElement, borderColor: theme.border }]}
+        />
+        <Button kind="primary" label="Share my friend link" onPress={onShareLink} />
+        <Button label="Save my friend picture" onPress={onFriendPicture} />
+        <Button
+          label="Add a friend from a picture"
+          onPress={onAddFromPicture}
+          accessibilityHint="Pick a friend's QR picture or a photo of it."
+        />
+        {friends.map((f) => (
+          <View key={f.id} style={styles.friendRow}>
+            <View style={{ flex: 1 }}>
+              <ThemedText type="defaultBold">{f.name}</ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                {Object.keys(f.ticks).length} pubs · updated {ago(f.updated)}
+              </ThemedText>
+            </View>
+            <Pressable
+              role="button"
+              aria-label={`Remove ${f.name}`}
+              onPress={() => removeFriend(f.id)}
+              style={[styles.remove, { borderColor: theme.border }]}>
+              <ThemedText type="small">Remove</ThemedText>
+            </Pressable>
+          </View>
+        ))}
+        <ThemedText type="small" role="status" aria-live="polite">
+          {friendStatus ?? ''}
+        </ThemedText>
+      </Section>
+
       <Section title="Backup">
         <ThemedText themeColor="textSecondary">
           Your ticks live only on this phone. No account, nothing uploaded. Save a backup picture
@@ -207,4 +305,7 @@ const THEMES = [
 const styles = StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
   row: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
+  input: { minHeight: 48, borderRadius: Radius.medium, borderWidth: 1, paddingHorizontal: Spacing.three, fontSize: 16 },
+  friendRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
+  remove: { minHeight: 44, minWidth: 44, paddingHorizontal: Spacing.three, borderRadius: Radius.medium, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
 });
