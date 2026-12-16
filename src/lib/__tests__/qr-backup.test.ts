@@ -15,7 +15,7 @@ describe('QR backup', () => {
 
   it('fits every pub in one QR code', () => {
     const all = Object.fromEntries(ids.map((id) => [id, '2026-06-01']));
-    expect(encodeTicks(all).length).toBeLessThan(1800);
+    expect(encodeTicks(all).length).toBeLessThan(850);
   });
 
   it('rejects other QR codes', () => {

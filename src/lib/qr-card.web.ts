@@ -26,8 +26,11 @@ export async function makeQrCard(code: string, saved: number, date: string): Pro
 
   const { default: QRCode } = await import('qrcode');
   const qr = document.createElement('canvas');
-  await QRCode.toCanvas(qr, code, { errorCorrectionLevel: 'M', margin: 2, width: 560, color: { dark: '#1C1917', light: '#FFFFFF' } });
-  g.drawImage(qr, (W - 560) / 2, 270, 560, 560);
+  await QRCode.toCanvas(qr, code, { errorCorrectionLevel: 'L', margin: 4, scale: 4, color: { dark: '#1C1917', light: '#FFFFFF' } });
+  // Whole pixels per module keep the code crisp enough to read back from a saved picture.
+  const size = Math.floor(560 / qr.width) * qr.width || qr.width;
+  g.imageSmoothingEnabled = false;
+  g.drawImage(qr, (W - size) / 2, 270 + (560 - size) / 2, size, size);
 
   g.fillStyle = '#57534E';
   g.font = '400 26px system-ui, sans-serif';
