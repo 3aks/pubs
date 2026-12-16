@@ -1,5 +1,3 @@
-import jsQR from 'jsqr';
-import QRCode from 'qrcode';
 
 /**
  * The backup picture: "Saved X pubs" over a QR code. People keep it in their photos and
@@ -26,6 +24,7 @@ export async function makeQrCard(code: string, saved: number, date: string): Pro
   g.font = '400 28px system-ui, sans-serif';
   g.fillText(date, W / 2, 226);
 
+  const { default: QRCode } = await import('qrcode');
   const qr = document.createElement('canvas');
   await QRCode.toCanvas(qr, code, { errorCorrectionLevel: 'M', margin: 2, width: 560, color: { dark: '#1C1917', light: '#FFFFFF' } });
   g.drawImage(qr, (W - 560) / 2, 270, 560, 560);
@@ -74,6 +73,7 @@ export function pickQrImage(): Promise<string> {
 }
 
 async function readQr(file: Blob): Promise<string> {
+  const { default: jsQR } = await import('jsqr');
   const bitmap = await createImageBitmap(file);
   // Try the full picture, then smaller copies: jsQR copes better with modest sizes.
   for (const max of [1600, 1000, 700]) {

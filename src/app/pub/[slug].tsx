@@ -6,6 +6,7 @@ import { Button } from '@/components/button';
 import { ExternalLink } from '@/components/external-link';
 import { Screen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
+import { PubPhoto } from '@/components/pub-photo';
 import { TickButton } from '@/components/tick-button';
 import { Spacing } from '@/constants/theme';
 import { useDocumentTitle } from '@/hooks/use-document-title';
@@ -84,6 +85,7 @@ export default function PubScreen() {
         </Link>
       </View>
 
+      <PubPhoto pubId={pub.id} />
       <TickButton pub={pub} />
 
       <View style={styles.facts}>

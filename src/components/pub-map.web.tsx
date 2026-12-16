@@ -7,12 +7,14 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
+import { PubPhoto } from '@/components/pub-photo';
 import { TickButton } from '@/components/tick-button';
 import { BASE_URL } from '@/lib/base';
 import { Colors, Radius, Spacing, TabBarHeight } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { coarsePosition, distanceMetres, formatDistance } from '@/lib/geo';
 import { areaProgress, cityProgress, countedPubs, fraction } from '@/lib/progress';
+import { shouldUseLite } from '@/lib/lite';
 import { pubIcon, pubSignIcon } from '@/lib/pub-icon';
 import brandData from '@/data/brands.json';
 import mapVersion from '@/data/map-version.json';
@@ -27,18 +29,40 @@ async function loadStyle(scheme: 'light' | 'dark') {
   const text = await fetch(`${root}/map/style-${scheme}.json?v=${mapVersion.v}`).then((r) => r.text());
   return { root, style: JSON.parse(text.replaceAll('{{ORIGIN}}', root)) };
 }
-/** The dark base style has no 3D buildings and faint streets: add depth and lift the roads. */
+/** Night palette for the dark map, plus the 3D buildings the dark base style lacks. */
 function livenDark(m: MlMap) {
   const set = (layer: string, prop: string, value: unknown) => {
     if (m.getLayer(layer)) m.setPaintProperty(layer, prop as never, value as never);
   };
-  // Streets show up even zoomed out: thin grey lines, a touch lighter than the land.
-  set('highway_minor', 'line-color', '#2b2b2d');
+  // Night palette in the style of familiar dark maps: slate land, near-black water,
+  // muted blue-grey roads, dark green parks.
+  set('background', 'background-color', '#1f2630');
+  set('landuse_residential', 'fill-color', '#222a35');
+  set('landuse_residential', 'fill-opacity', 1);
+  set('water', 'fill-color', '#0d1117');
+  set('waterway', 'line-color', '#0d1117');
+  set('landuse_park', 'fill-color', '#1c2f25');
+  set('landcover_wood', 'fill-color', '#1c2f25');
+  set('building', 'fill-color', '#29313d');
+  set('building', 'fill-outline-color', '#323b48');
+  set('highway_path', 'line-color', '#2b3442');
+  set('highway_minor', 'line-color', '#343e4c');
   set('highway_minor', 'line-width', ['interpolate', ['exponential', 1.55], ['zoom'], 10, 0.5, 13, 1.4, 20, 20]);
   set('highway_minor', 'line-opacity', 1);
-  set('highway_major_inner', 'line-color', '#262628');
-  set('highway_major_casing', 'line-color', 'rgba(85,85,88,0.9)');
-  set('highway_path', 'line-color', '#242426');
+  set('highway_major_casing', 'line-color', '#1a2029');
+  set('highway_major_inner', 'line-color', '#3f4a5b');
+  set('highway_major_subtle', 'line-color', '#3f4a5b');
+  set('highway_motorway_casing', 'line-color', '#1a2029');
+  set('highway_motorway_inner', 'line-color', '#55627a');
+  set('highway_motorway_subtle', 'line-color', '#55627a');
+  for (const l of ['railway', 'railway_minor', 'railway_transit']) set(l, 'line-color', '#3a4352');
+  for (const l of ['railway_dashline', 'railway_minor_dashline', 'railway_transit_dashline']) set(l, 'line-color', '#1f2630');
+  for (const layer of m.getStyle().layers) {
+    if (layer.type === 'symbol') {
+      set(layer.id, 'text-color', '#8a96a8');
+      set(layer.id, 'text-halo-color', 'rgba(15,19,25,0.85)');
+    }
+  }
   if (!m.getLayer('building-3d')) {
     m.addLayer({
       id: 'building-3d',
@@ -52,7 +76,7 @@ function livenDark(m: MlMap) {
         'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6],
         'fill-extrusion-color': [
           'interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 6],
-          0, '#2a2826', 15, '#35322e', 40, '#48433c', 80, '#5c554b',
+          0, '#2b3340', 15, '#333c4a', 40, '#404a5a', 80, '#4e596b',
         ],
         'fill-extrusion-vertical-gradient': true,
         'fill-extrusion-opacity': 0.92,
@@ -159,7 +183,7 @@ export function PubMap() {
   useEffect(() => {
     let cancelled = false;
     let map: MlMap | null = null;
-    Promise.all([import('maplibre-gl'), loadStyle(scheme)]).then(([mod, { root, style }]) => {
+    Promise.all([import('maplibre-gl'), loadStyle(scheme), shouldUseLite()]).then(([mod, { root, style }, lite]) => {
       const maplibregl = ((mod as { default?: typeof mod }).default ?? mod) as typeof mod;
       if (cancelled || !container.current) return;
       maplibregl.setWorkerUrl(new URL(`${BASE_URL}/maplibre-gl-worker.mjs`, location.href).href);
@@ -177,6 +201,12 @@ export function PubMap() {
         ],
         attributionControl: { compact: true },
         cooperativeGestures: false,
+        // Keep memory and GPU work small for phones: cap the drawing resolution, hold
+        // fewer tiles in memory and skip tile fade-ins.
+        pixelRatio: Math.min(window.devicePixelRatio || 1, lite ? 1 : 2),
+        maxTileCacheSize: lite ? 24 : 60,
+        fadeDuration: 0,
+        refreshExpiredTiles: false,
       });
       map = created;
       mapRef.current = created;
@@ -215,7 +245,7 @@ export function PubMap() {
         if (created.isMoving()) return;
         const z = created.getZoom();
         const p = created.getPitch();
-        if (z >= 15 && p < 5 && !tiltedOnce) {
+        if (z >= 15 && p < 5 && !tiltedOnce && !lite) {
           tiltedOnce = true;
           created.easeTo({ pitch: 55, duration: 700 });
         } else if (z < 14) {
@@ -237,6 +267,16 @@ export function PubMap() {
         const m = created;
         if (scheme === 'light') livenUp(m);
         else livenDark(m);
+        // Lite mode: flat buildings only, unless the person taps 3D themselves.
+        const set3d = (on: boolean) => {
+          for (const id of ['building-3d', 'pub-buildings']) {
+            if (m.getLayer(id)) m.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+          }
+        };
+        if (lite) {
+          set3d(false);
+          m.on('pitchend', () => set3d(m.getPitch() > 5));
+        }
         const ratio = 2;
         m.addImage('pub', pubIcon(theme.brand, theme.background, false), { pixelRatio: ratio });
         m.addImage('pub-visited', pubIcon(theme.visited, theme.background, true), { pixelRatio: ratio });
@@ -308,6 +348,7 @@ export function PubMap() {
         m.addSource('pub-buildings', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
         m.addLayer({
           id: 'pub-buildings',
+          layout: { visibility: lite ? 'none' : 'visible' },
           type: 'fill-extrusion',
           source: 'pub-buildings',
           minzoom: 14,
@@ -523,6 +564,7 @@ export function PubMap() {
               <ThemedText type="defaultBold">✕</ThemedText>
             </Pressable>
           </View>
+          <PubPhoto pubId={pub.id} height={120} />
           <TickButton pub={pub} />
           <Link href={{ pathname: '/pub/[slug]', params: { slug: pub.slug } }} style={styles.more}>
             <ThemedText type="defaultBold" style={{ color: theme.brand }}>
