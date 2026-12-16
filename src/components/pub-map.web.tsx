@@ -267,6 +267,33 @@ export function PubMap() {
         const m = created;
         if (scheme === 'light') livenUp(m);
         else livenDark(m);
+        // Every Cardiff street for the zoomed-out views: the standard tiles only carry side
+        // streets from zoom 13, so a small extra tile set fills zoom 8-13. Lite mode waits
+        // until zoom 12 to save memory.
+        m.addSource('cardiff-roads', {
+          type: 'vector',
+          tiles: [`${root}/map/roads/{z}/{x}/{y}.pbf?v=${mapVersion.v}`],
+          minzoom: 8,
+          maxzoom: 13,
+          bounds: [-3.4, 51.35, -3.01, 51.6],
+        });
+        m.addLayer(
+          {
+            id: 'cardiff-streets',
+            type: 'line',
+            source: 'cardiff-roads',
+            'source-layer': 'roads',
+            filter: ['==', ['get', 'class'], 'minor'],
+            minzoom: lite ? 12 : 8,
+            maxzoom: 13,
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': scheme === 'dark' ? '#3c4757' : '#d6cfc4',
+              'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.6, 11, 0.8, 12, 1.1, 13, 1.5],
+            },
+          },
+          m.getLayer('highway_minor') ? 'highway_minor' : undefined,
+        );
         // Lite mode: flat buildings only, unless the person taps 3D themselves.
         const set3d = (on: boolean) => {
           for (const id of ['building-3d', 'pub-buildings']) {
