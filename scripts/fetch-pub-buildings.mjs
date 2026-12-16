@@ -10,6 +10,9 @@ import path from 'node:path';
 import buffer from '@turf/buffer';
 import union from '@turf/union';
 import { featureCollection, polygon } from '@turf/helpers';
+import { VectorTile } from '@mapbox/vector-tile';
+import { PbfReader as Pbf } from 'pbf';
+import zlib from 'node:zlib';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UA = { 'User-Agent': 'cardiff-pub-tracker-data/0.1' };
@@ -21,7 +24,7 @@ const ways = pubs.filter((p) => p.osmId.startsWith('way/'));
 let q = '[out:json][timeout:180];(';
 q += `way(id:${ways.map((p) => p.osmId.split('/')[1]).join(',')});`;
 q += `node(id:${nodes.map((p) => p.osmId.split('/')[1]).join(',')});`;
-for (const p of pubs) q += `way(around:45,${p.lat},${p.lon})["building"];`;
+for (const p of pubs) q += `way(around:45,${p.lat},${p.lon})["building"];way(around:45,${p.lat},${p.lon})["building:part"];`;
 q += ');out tags geom;';
 
 // Optional argument: a saved Overpass response, to rerun without hitting the server.
@@ -49,6 +52,9 @@ const outline = (e) => {
 const buildings = els
   .filter((e) => e.type === 'way' && e.geometry?.length >= 4 && e.tags?.building)
   .map((e) => ({ id: `way/${e.id}`, tags: e.tags, ring: outline(e) }));
+const partWays = els
+  .filter((e) => e.type === 'way' && e.geometry?.length >= 4 && e.tags?.['building:part'] && e.tags['building:part'] !== 'no')
+  .map((e) => ({ id: `way/${e.id}`, tags: e.tags, ring: outline(e) }));
 
 function inside([x, y], r) {
   let c = false;
@@ -74,6 +80,56 @@ function numbers(text) {
   const a = +m[1];
   const b = m[2] ? +m[2] : a;
   return [Math.min(a, b), Math.max(a, b)];
+}
+function minHeight(t) {
+  const h = parseFloat(t.min_height);
+  if (h > 0) return h;
+  const l = parseFloat(t['building:min_level']);
+  return l > 0 ? l * 3.2 : 0;
+}
+/** OSM colour tags are names or hex; keep the ones a map can draw. */
+function osmColour(v) {
+  if (!v) return '';
+  v = String(v).trim().toLowerCase();
+  return /^#[0-9a-f]{3}([0-9a-f]{3})?$/.test(v) || /^[a-z]+$/.test(v) ? v : '';
+}
+const roofRise = (t) => {
+  const r = parseFloat(t['roof:height']);
+  if (r > 0) return r;
+  const shape = t['roof:shape'];
+  return shape && shape !== 'flat' ? 2.5 : 0;
+};
+// The base map draws its 3D buildings from the offline tiles. A pub must stand at least as
+// tall as the tile building it sits in, or the base building hides it.
+const tileCache = new Map();
+function tileHeight([lon, lat]) {
+  const z = 14;
+  const n = 2 ** z;
+  const fx = ((lon + 180) / 360) * n;
+  const r = (lat * Math.PI) / 180;
+  const fy = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n;
+  const [x, y] = [Math.floor(fx), Math.floor(fy)];
+  const file = path.join(ROOT, `public/map/tiles/${z}/${x}/${y}.pbf`);
+  if (!tileCache.has(file)) {
+    let layer = null;
+    if (fs.existsSync(file)) {
+      let buf = fs.readFileSync(file);
+      if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf);
+      layer = new VectorTile(new Pbf(buf)).layers.building ?? null;
+    }
+    tileCache.set(file, layer);
+  }
+  const layer = tileCache.get(file);
+  if (!layer) return 0;
+  const px = (fx - x) * layer.extent;
+  const py = (fy - y) * layer.extent;
+  let best = 0;
+  for (let i = 0; i < layer.length; i++) {
+    const f = layer.feature(i);
+    const rings = f.loadGeometry().map((ring) => ring.map((q) => [q.x, q.y]));
+    if (rings.some((ring) => inside([px, py], ring))) best = Math.max(best, +f.properties.render_height || 0);
+  }
+  return best;
 }
 function height(t) {
   const h = parseFloat(t.height);
@@ -113,15 +169,44 @@ for (const p of pubs) {
     }
   }
   let shape = parts.length > 1 ? union(featureCollection(parts.map((b) => polygon([b.ring])))) : polygon([main.ring]);
-  shape = buffer(shape, 0.4, { units: 'meters', steps: 1 }) ?? shape;
   const round = (c) => (typeof c[0] === 'number' ? c.map((v) => Math.round(v * 1e6) / 1e6) : c.map(round));
-  shape.geometry.coordinates = round(shape.geometry.coordinates);
-  shape.properties = {
-    id: p.id,
-    height: Math.round(Math.max(...parts.map((b) => height(b.tags))) * 10) / 10,
-    color: colour(t),
+  const grow = (f, m) => {
+    const g = buffer(f, m, { units: 'meters', steps: 1 }) ?? f;
+    g.geometry.coordinates = round(g.geometry.coordinates);
+    return g;
   };
-  features.push(shape);
+  const chain = colour(t);
+  const centre = (ring) => ring.slice(0, -1).reduce((a, q) => [a[0] + q[0], a[1] + q[1]], [0, 0]).map((v) => v / (ring.length - 1));
+  const base = Math.max(tileHeight(pubPoint(p)), ...parts.map((b) => tileHeight(centre(b.ring))));
+  const top = Math.max(base + 0.5, ...parts.map((b) => height(b.tags)));
+  // Building parts inside the pub (towers, wings, lower extensions) keep their own heights.
+  const inner = partWays.filter((w) => {
+    const c = w.ring.slice(0, -1).reduce((a, q) => [a[0] + q[0], a[1] + q[1]], [0, 0]).map((v) => v / (w.ring.length - 1));
+    return parts.some((b) => inside(c, b.ring));
+  });
+  const pieces = inner.length
+    ? inner.map((w) => ({ f: polygon([w.ring]), t: w.tags, h: Math.max(height(w.tags), minHeight(w.tags) + 2), base: minHeight(w.tags) }))
+    : [{ f: shape, t: { ...main.tags, ...parts.reduce((a, b) => ({ ...a, ...b.tags }), {}) }, h: top, base: 0 }];
+  for (const piece of pieces) {
+    const rise = roofRise(piece.t);
+    const wallTop = Math.max(piece.base + 2, piece.h - rise);
+    const wall = grow(piece.f, 0.4);
+    wall.properties = {
+      id: p.id, part: 'wall', base: piece.base, height: Math.round(wallTop * 10) / 10,
+      color: osmColour(piece.t['building:colour']),
+    };
+    features.push(wall);
+    // The roof carries the pub's accent: chain colour, or the app's ticked/unticked colour.
+    // A pitched roof is drawn as a smaller, raised cap so it reads as a roof, not a slab.
+    const roof = grow(piece.f, rise > 0 ? -1.2 : 0.5);
+    roof.properties = {
+      id: p.id, part: 'roof', base: Math.round(wallTop * 10) / 10,
+      height: Math.round((wallTop + Math.max(rise, 0.6)) * 10) / 10,
+      color: chain, roofColor: osmColour(piece.t['roof:colour']),
+    };
+    if (roof.geometry.coordinates.length) features.push(roof);
+  }
+  continue;
 }
 fs.writeFileSync(path.join(ROOT, 'public/map/pub-buildings.geojson'), JSON.stringify(featureCollection(features)));
-console.log(`${features.length} of ${pubs.length} pubs have a building; ${joined} neighbouring parts joined`);
+console.log(`${new Set(features.map((f) => f.properties.id)).size} of ${pubs.length} pubs have a building, ${features.length} pieces; ${joined} neighbouring parts joined`);

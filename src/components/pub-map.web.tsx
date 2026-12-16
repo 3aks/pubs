@@ -353,15 +353,20 @@ export function PubMap() {
           source: 'pub-buildings',
           minzoom: 14,
           paint: {
+            // Walls keep the building's real colour (from OpenStreetMap when mapped);
+            // the roof carries the accent: ticked colour, chain colour or the app colour.
             'fill-extrusion-color': [
               'case',
+              ['==', ['get', 'part'], 'wall'],
+              ['case', ['!=', ['get', 'color'], ''], ['get', 'color'], scheme === 'dark' ? '#4a4339' : '#dccab0'],
               ['==', ['get', 'visited'], 1],
               theme.visited,
               ['!=', ['get', 'color'], ''],
               ['get', 'color'],
               theme.brand,
             ],
-            'fill-extrusion-height': ['+', ['get', 'height'], 0.6],
+            'fill-extrusion-base': ['get', 'base'],
+            'fill-extrusion-height': ['get', 'height'],
             'fill-extrusion-vertical-gradient': true,
             'fill-extrusion-opacity': 0.95,
           },
